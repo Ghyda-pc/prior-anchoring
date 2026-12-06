@@ -8,7 +8,8 @@ Defaults match the manuscript:
 * the six datasets of the paper (EXCLUDED_DATASETS drops the Kaggle stroke
   dataset, whose provenance cannot be established; Gibson et al., BMC
   Medicine 2026);
-* the seven arms (EXCLUDED_ARMS drops SMOTEENN, run on four datasets only);
+* the seven arms (EXCLUDED_ARMS drops SMOTEENN, run on five datasets, four of
+  them retained);
 * the held-out intercept is "intercept_cal"; the earlier test-fold estimator
   stored as "intercept" is excluded (LEGACY_STRATEGIES);
 * datasets are the units of inference: paired t-tests on dataset means with
@@ -763,7 +764,8 @@ def _holm(pvals: Dict[str, float]) -> Dict[str, float]:
 
 def _signflip_exact(d: np.ndarray) -> float:
     """Exact two-sided sign-flip (randomisation) p-value for a mean of n
-    paired differences; with n = 7 the smallest attainable value is 1/64."""
+    paired differences; with n datasets the smallest attainable value is
+    1/2**(n-1) (1/32 for the six datasets of the paper)."""
     import itertools
     d = np.asarray(d, float)
     obs = abs(d.mean())

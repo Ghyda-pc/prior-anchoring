@@ -52,7 +52,12 @@ python code/make_figures.py --store results_v2 --grouped results_v4_grouped --ou
 
 Set `CALIB_ROOT` to a working folder. Five datasets are downloaded by the harness (OpenML ids 37, 38, 310; UCI ids 296 and 383 via `ucimlrepo`). One is distributed only through Kaggle and must be placed in `$CALIB_ROOT/data/` by hand: `diabetes_binary_health_indicators_BRFSS2015.csv` ("Diabetes Health Indicators Dataset"). The representation experiment also needs `torch`.
 
-The results were produced in two runs of the harness. The datasets without a patient identifier were run with encounter-level folds (`results_v2/`, `results_v3_fixedpos/`, config version `v2`); `diabetes130`, which has repeat patients, was run with patient-grouped folds (`results_v4_grouped/`, `results_v4_grouped_fixedpos/`, config version `v4g`). `harness.py` does both: for a dataset without a patient identifier it behaves exactly as the first run. `export_metrics.collect_all()` combines the two stores into the tables in `results/`. Results under other library versions may differ in the last digits (Section 2.4 of the paper).
+The results were produced in two runs of the harness, selected with the environment variable `CALIB_RUN` before `harness.py` is imported:
+
+- `CALIB_RUN=original`: every dataset except `diabetes130`, with encounter-level folds (`results_v2/`, `results_v3_fixedpos/`, config version `v2`). In this setting `harness.py` reproduces the original run exactly; the config version enters every random seed, so it must be `v2` for the draws to match.
+- `CALIB_RUN=grouped` (default): `diabetes130`, which has repeat patients, with patient-grouped folds (`results_v4_grouped/`, `results_v4_grouped_fixedpos/`, config version `v4g`).
+
+`export_metrics.collect_all()` (run in the default setting) combines the two stores into the tables in `results/`. Results under other library versions may differ in the last digits (Section 2.4 of the paper).
 
 The files exactly as they were run, under their original names, are kept on the [`archive/v12-run-code`](https://github.com/Ghyda-pc/prior-anchoring/tree/archive/v12-run-code) branch.
 

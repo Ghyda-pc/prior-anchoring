@@ -18,6 +18,5 @@ import analysis as A  # noqa: E402
 
 main = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics.parquet"))
 fp = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics_fixedpos.parquet"))
-A.reproduce_paper(main, fp)
-A.paper_numbers(main, fp)
+A.reproduce_paper(main, fp)   # ends with paper_numbers()
 # Table 10 (intercept by arm and learner) is printed by paper_tables.py.

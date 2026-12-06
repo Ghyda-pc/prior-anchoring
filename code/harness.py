@@ -2,17 +2,21 @@
 harness.py -- experimental harness (data, splits, balancing arms, classifiers,
 prediction store).
 
-Two settings of this file produced the results in the paper:
+The results in the paper come from two runs, selected with the environment
+variable CALIB_RUN before this module is imported:
 
-* Six datasets were run with encounter-level splits, writing to results_v2/
-  (and results_v3_fixedpos/ for the fixed-positives experiment) under
-  CONFIG_VERSION "v2". For any dataset without a patient identifier this file
-  behaves exactly as that run did.
-* diabetes130, which has repeat patients, was rerun with patient-grouped
-  folds (StratifiedGroupKFold for the outer folds, a group-wise calibration
-  slice, and an assertion that no patient crosses fit / cal / test), writing
-  to results_v4_grouped/ and results_v4_grouped_fixedpos/ under
-  CONFIG_VERSION "v4g". These are the defaults below.
+* CALIB_RUN=original -- the encounter-level run that produced every dataset
+  except diabetes130: encounter-level splits, results_v2/ and
+  results_v3_fixedpos/, CONFIG_VERSION "v2". In this setting the harness
+  reproduces that run exactly; the configuration version enters every random
+  seed (TaskSpec._s), so it must be "v2" for the draws to match.
+* CALIB_RUN=grouped (default) -- the rerun of diabetes130, which has repeat
+  patients, with patient-grouped folds (StratifiedGroupKFold for the outer
+  folds, a group-wise calibration slice, and an assertion that no patient
+  crosses fit / cal / test): results_v4_grouped/ and
+  results_v4_grouped_fixedpos/, CONFIG_VERSION "v4g". Running other datasets
+  in this setting gives valid results, but with different random draws from
+  those in the paper.
 
 The files exactly as they were run are kept on the archive/v12-run-code
 branch of the repository (harness_v3.py and harness_v4.py).
@@ -76,7 +80,7 @@ import pandas as pd
 # Paths
 # --------------------------------------------------------------------------
 
-ROOT = os.environ.get("CALIB_ROOT", "/content/drive/MyDrive/calibration_study")
+ROOT = os.environ.get("CALIB_ROOT", os.path.abspath("calibration_study"))
 DATA_DIR = os.path.join(ROOT, "data")
 # Patient-grouped run (diabetes130); see the module docstring.
 RESULTS_DIR = os.path.join(ROOT, "results_v4_grouped")
@@ -99,6 +103,15 @@ LOG_DIR = os.path.join(ROOT, "logs")
 # depend on; see TaskSpec below.
 CONFIG_VERSION = "v4g"            # patient-grouped run (see the module docstring)
 CONFIG_VERSION_ORIGINAL = "v2"    # encounter-level run of the other datasets
+
+# Which run to reproduce; see the module docstring.
+RUN = os.environ.get("CALIB_RUN", "grouped")
+if RUN not in ("grouped", "original"):
+    raise ValueError("CALIB_RUN must be 'grouped' or 'original'")
+if RUN == "original":
+    RESULTS_DIR = RESULTS_DIR_ORIGINAL
+    RESULTS_DIR_FIXEDPOS = RESULTS_DIR_FIXEDPOS_ORIGINAL
+    CONFIG_VERSION = CONFIG_VERSION_ORIGINAL
 
 
 def ensure_dirs() -> None:
@@ -509,6 +522,8 @@ def _diabetes130_groups(y_harness):
 
 
 GROUP_LOADERS = {"diabetes130": _diabetes130_groups}
+if RUN == "original":
+    GROUP_LOADERS = {}   # the original run used encounter-level splits throughout
 _GROUP_CACHE: Dict[str, Optional[np.ndarray]] = {}
 
 
