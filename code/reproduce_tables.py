@@ -14,7 +14,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 os.environ.setdefault("CALIB_ROOT", ROOT)
 
-import analysis_v9 as A  # noqa: E402
+import analysis_v12 as A  # noqa: E402
 
 main = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics_v6.parquet"))
 fp = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics_fixedpos_v6.parquet"))

@@ -49,6 +49,7 @@ def link_tasks(store, grouped, dest, classifier="xgboost", representation="raw")
             m = json.loads(str(r["meta"]))
             if (m["classifier"] == classifier and m.get("prevalence") is None
                     and m.get("representation", "raw") == representation
+                    and m["dataset"] != "stroke"          # excluded since v12
                     and keep(m["dataset"])):
                 os.symlink(os.path.join(src, fn), os.path.join(dest, fn))
                 counts[key] += 1

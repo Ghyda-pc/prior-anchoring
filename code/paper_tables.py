@@ -26,12 +26,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 os.environ.setdefault("CALIB_ROOT", ROOT)
-import analysis_v9  # noqa: E402,F401  (patches analysis_v5: legacy intercept excluded)
+import analysis_v12  # noqa: E402,F401  (patches analysis_v5: legacy intercept, SMOTEENN and stroke excluded)
 import analysis_v5 as A  # noqa: E402
 
 ARMS = list(A.ARMS)
 LEARNERS = ["logreg", "random_forest", "extra_trees", "xgboost", "lightgbm"]
-DATASETS = ["pima", "brfss", "diabetes130", "cervical", "thyroid_sick", "stroke", "mammography"]
+DATASETS = ["pima", "brfss", "diabetes130", "cervical", "thyroid_sick", "mammography"]
 ARM_LABEL = {"none": "none", "borderline_smote": "borderline-SMOTE", "smote": "SMOTE",
              "ros": "Random oversampling", "adasyn": "ADASYN",
              "class_weight": "Class weighting", "rus": "Random undersampling"}
@@ -75,12 +75,12 @@ def compute(main, fp):
     X["obs_rate"] = h.obs_rate.unique()
     # ---- each arm vs control
     r = A.arms_vs_control_v5(main)
-    T["ci"] = {ARM_LABEL[x.a]: [np.exp(x["mean"]), np.exp(x.ci[0]), np.exp(x.ci[1]), x.n_a_higher, 7,
+    T["ci"] = {ARM_LABEL[x.a]: [np.exp(x["mean"]), np.exp(x.ci[0]), np.exp(x.ci[1]), x.n_a_higher, len(DATASETS),
                                 x.p_t, x.p_holm, x.p_signflip, x.p_signflip_holm] for _, x in r.iterrows()}
     X["iut_p_t"], X["iut_p_sf"] = r.attrs["iut_p_t"], r.attrs["iut_p_signflip"]
     # ---- class weighting vs oversamplers
     w = A.weighting_vs_oversamplers(main)
-    T["paired"] = {ARM_LABEL[x.b]: [np.exp(x["mean"]), np.exp(x.ci[0]), np.exp(x.ci[1]), x.n_a_higher, 7,
+    T["paired"] = {ARM_LABEL[x.b]: [np.exp(x["mean"]), np.exp(x.ci[0]), np.exp(x.ci[1]), x.n_a_higher, len(DATASETS),
                                     x.p_t, x.p_holm] for _, x in w.iterrows()}
     # ---- without pima
     np_ = A.headline(main[main.dataset != "pima"]).loc[ARMS]
@@ -100,7 +100,7 @@ def compute(main, fp):
             s = an[(an.method == a) & (an.classifier == c)]
             ds = np.log(s.eo_ratio).groupby(s.dataset).mean().loc[DATASETS]
             T["analytic-ds"][(SHORT[a], LEARNER_LABEL[c])] = (
-                list(np.exp(ds)) + list(gm_ci(ds.values)) + [int((np.exp(ds) < 0.90).sum()), 7])
+                list(np.exp(ds)) + list(gm_ci(ds.values)) + [int((np.exp(ds) < 0.90).sum()), len(DATASETS)])
     T["analytic-clf"] = {LEARNER_LABEL[c]: list(A.analytic_by_learner(main).loc[c, ARMS]) for c in LEARNERS}
     # in-text: controls and boosting, per dataset (geometric mean over folds)
     def ds_gm(d, arm, learners):
@@ -108,7 +108,7 @@ def compute(main, fp):
         return np.exp(np.log(s.eo_ratio).groupby([s.classifier, s.dataset]).mean())
     X["rf_et_control_raw_range"] = (ds_gm(raw, "none", ["random_forest", "extra_trees"]).min(),
                                     ds_gm(raw, "none", ["random_forest", "extra_trees"]).max())
-    three = ["cervical", "stroke", "mammography"]
+    three = ["cervical", "mammography"]   # small, low-prevalence datasets with miscalibrated boosting controls
     four = ["pima", "brfss", "diabetes130", "thyroid_sick"]
     bc = ds_gm(raw, "none", ["xgboost", "lightgbm"])
     X["boost_control_on_three"] = (bc.loc[:, three].min(), bc.loc[:, three].max())
@@ -120,8 +120,8 @@ def compute(main, fp):
     lr = pd.concat([ds_gm(an, a, ["logreg"]) for a in ("class_weight", "ros")])
     X["logreg_analytic_max_dev_cw_ros"] = (lr - 1).abs().max()
     X["analytic_cw_ros_rf_et_gm_range"] = (
-        min(T["analytic-ds"][(s, l)][7] for s in ("CW", "ROS") for l in ("Random forest", "Extra trees")),
-        max(T["analytic-ds"][(s, l)][7] for s in ("CW", "ROS") for l in ("Random forest", "Extra trees")))
+        min(T["analytic-ds"][(s, l)][len(DATASETS)] for s in ("CW", "ROS") for l in ("Random forest", "Extra trees")),
+        max(T["analytic-ds"][(s, l)][len(DATASETS)] for s in ("CW", "ROS") for l in ("Random forest", "Extra trees")))
     # ---- intercept correction by arm and learner
     ic = block(main, "intercept_cal")
     l = np.log(ic.eo_ratio).groupby([ic.method, ic.classifier, ic.dataset]).mean()
@@ -190,7 +190,7 @@ def compute(main, fp):
     # held out) of n; undersampling keeps twice its positives. n is the dataset
     # size recorded in the harness, the prevalence the observed event rate.
     import harness_v3 as H3
-    small = ["pima", "cervical", "thyroid_sick", "stroke", "mammography"]
+    small = ["pima", "cervical", "thyroid_sick", "mammography"]
     prev = raw[raw.method == "none"].groupby("dataset").obs_rate.mean()
     n_fit = {d: H3.DATASETS[d].expected_n * 0.8 * 0.8 for d in small}
     X["rows_weighting_small"] = (min(n_fit.values()), max(n_fit.values()))
@@ -217,6 +217,14 @@ def compute(main, fp):
     X["ros_boosting_brfss_diab_eo_range"] = (ros.min(), ros.max())
     X["smote_boosting_mammography_eo_lgbm_xgb"] = (eb.loc[("mammography", "lightgbm", "smote")],
                                                    eb.loc[("mammography", "xgboost", "smote")])
+    # Section 1: mammography, AUROC and E:O by arm (random undersampling vs control).
+    mm = raw[raw.dataset == "mammography"].groupby("method")[["auroc", "eo_ratio"]].mean()
+    X["mammography_rus_auroc_eo"] = tuple(mm.loc["rus"])
+    X["mammography_none_auroc_eo"] = tuple(mm.loc["none"])
+    X["mammography_rus_highest_auroc"] = float(mm.auroc.idxmax() == "rus")
+    # Section 3.1.2: class weighting against random undersampling.
+    cr = A.paired_dataset_test(main, "class_weight", "rus")
+    X["cw_vs_rus_ratio_ci_p"] = (np.exp(cr["mean"]), np.exp(cr["ci"][0]), np.exp(cr["ci"][1]), cr["p_t"])
     # Section 3.5: ECE and E:O under class weighting, 5% and 1%.
     X["cw_ece_5%_1%"] = (T["prev-ece"]["Class weighting"][2], T["prev-ece"]["Class weighting"][0])
     X["cw_eo_5%_1%"] = (T["prev-eo"]["Class weighting"][2], T["prev-eo"]["Class weighting"][0])
@@ -291,9 +299,80 @@ def check(T, path):
     return n, bad
 
 
+RAW_NUM = re.compile(r"(?P<pre>\$-\$|[-+])?(?<![\w.])(?P<num>\d+(?:\.\d+)?)(?:/(?P<den>\d+))?(?![\w])")
+
+
+def _fmt(v, dec, pre, in_math, plus_style):
+    """Format v like the token it replaces: same decimals, same sign markup."""
+    body = f"{abs(v):.{dec}f}" if dec else f"{int(round(abs(v)))}"
+    if round(v, dec) < 0 or (round(v, dec) == 0 and v < 0 and pre in ("-", "$-$")):
+        return ("-" if in_math else "$-$") + body
+    if pre == "+" or (plus_style and in_math and pre == "-"):
+        return "+" + body
+    return body
+
+
+def rewrite(T, path_in, path_out):
+    """Write a copy of the manuscript in which every number in every results
+    table is replaced by its recomputed value, with the decimals and sign
+    markup of the number it replaces. Row labels and layout are untouched."""
+    with open(path_in, encoding="utf-8") as fh:
+        src = fh.read()
+    for name, comp in T.items():
+        m = re.search(r"\\label\{tab:" + re.escape(name) + r"\}(.*?)\\end\{tabular\}", src, re.S)
+        if not m:
+            continue
+        start = m.start(1)
+        body = m.group(1)
+        mid = body.find("\\midrule")
+        head, rows = (body[:mid + 8], body[mid + 8:]) if mid >= 0 else ("", body)
+        keys = {tuple(norm(x) for x in (k if isinstance(k, tuple) else (k,))): v for k, v in comp.items()}
+        two = any(len(k) == 2 for k in keys)
+        plus_style = "$+" in rows
+        out, last0 = [], ""
+        for line in rows.split("\\\\"):
+            cl = line.replace("\\midrule", "")
+            if "&" not in cl:
+                out.append(line); continue
+            cells = line.split("&")
+            first = norm(re.sub(r"\\(texttt|multicolumn)\{", "{", cells[0].replace("\\midrule", ""))) or last0
+            last0 = first
+            lab = (first,) if not two else (first, norm(re.sub(r"\\texttt\{", "{", cells[1])))
+            lab = tuple(x.replace("diab130", "diabetes130") for x in lab)
+            match = [k for k in keys if k == lab]
+            if not match:
+                out.append(line); continue
+            vals = iter(keys[match[0]])
+            nl = 2 if two else 1
+            new_cells = cells[:nl]
+            for c in cells[nl:]:
+                res, pos = [], 0
+                for mm in RAW_NUM.finditer(c):
+                    in_math = c[:mm.start()].count("$") % 2 == 1
+                    if mm.group("pre") == "$-$":
+                        in_math = False
+                    res.append(c[pos:mm.start()])
+                    num = mm.group("num")
+                    dec = len(num.split(".")[1]) if "." in num else 0
+                    if mm.group("den"):
+                        k_, n_ = next(vals), next(vals)
+                        res.append(f"{int(k_)}/{int(n_)}")
+                    else:
+                        res.append(_fmt(float(next(vals)), dec, mm.group("pre"), in_math, plus_style))
+                    pos = mm.end()
+                res.append(c[pos:])
+                new_cells.append("".join(res))
+            out.append("&".join(new_cells))
+        src = src[:start] + head + "\\\\".join(out) + src[m.end(1):]
+    with open(path_out, "w", encoding="utf-8") as fh:
+        fh.write(src)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", metavar="TEX")
+    ap.add_argument("--rewrite", nargs=2, metavar=("TEX_IN", "TEX_OUT"),
+                    help="write a copy of TEX_IN with every results-table number recomputed")
     args = ap.parse_args()
     main = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics_v6.parquet"))
     fp = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics_fixedpos_v6.parquet"))
@@ -306,6 +385,9 @@ if __name__ == "__main__":
     print("\n== In-text numbers ==")
     for k, v in X.items():
         print(f"  {k}: {np.round(v, 4)}")
+    if args.rewrite:
+        rewrite(T, *args.rewrite)
+        print("rewrote tables ->", args.rewrite[1])
     if args.check:
         n, bad = check(T, args.check)
         print(f"\n== Check against {os.path.basename(args.check)}: {n} numbers compared, {len(bad)} mismatches ==")

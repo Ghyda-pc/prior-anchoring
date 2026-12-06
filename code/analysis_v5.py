@@ -1024,7 +1024,7 @@ def reproduce_paper(df: pd.DataFrame, df_fp: Optional[pd.DataFrame] = None):
     print("rows after dedupe / SMOTEENN exclusion:", len(clean(df)))
     print("\n== Main grid: headline (Table 3) ==")
     print(headline(df).loc[list(ARMS)].round(4).to_string())
-    print("\n== Main grid: 95% t intervals over the seven dataset means ==")
+    print("\n== Main grid: 95% t intervals over the dataset means ==")
     print(headline_ci(df).round(4).to_string())
     print("\n== Each arm vs control, log E:O, datasets as unit (Holm over 6) ==")
     print(arms_vs_control(df).round(4).to_string())
@@ -1166,8 +1166,9 @@ def paper_numbers(df, df_fp=None) -> None:
     print("\n== Intercept correction, task level ==")
     print("E:O SD", round(ic.eo_ratio.std(), 3),
           ic.groupby("method").eo_ratio.apply(lambda s: ((s > 0.9) & (s < 1.1)).mean()).round(3).to_dict())
-    print("\n== stroke ==")
-    print(raw[raw.dataset == "stroke"].groupby("method")[["auroc", "eo_ratio"]].mean().round(3).to_string())
+    if (raw.dataset == "stroke").any():   # stroke is excluded from v12 onwards
+        print("\n== stroke ==")
+        print(raw[raw.dataset == "stroke"].groupby("method")[["auroc", "eo_ratio"]].mean().round(3).to_string())
 
 
 if __name__ == "__main__":
