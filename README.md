@@ -18,6 +18,7 @@ The study fits 10,565 tasks (seven public clinical datasets, six balancing arms 
 | `code/analysis_v6.py` | Merges the grouped `diabetes130` rerun with the other six datasets |
 | `code/analysis_v9.py` | Defaults used in the v9 manuscript (legacy test-fold intercept and SMOTEENN excluded) |
 | `code/reproduce_tables.py` | Prints every results table and in-text statistic from the metric tables |
+| `code/paper_tables.py` | Recomputes every results table of the paper and, with `--check`, compares each printed number with the LaTeX source |
 | `code/intercept_by_arm_learner.py` | The table of E:O after the held-out intercept, by arm and learner |
 | `notebooks/` | Colab notebooks used to run the experiments and draw the figures |
 | `results/per_task_metrics_v6.parquet` | One row per task and correction state (58,500 rows) |
@@ -28,6 +29,8 @@ The study fits 10,565 tasks (seven public clinical datasets, six balancing arms 
 ```bash
 pip install -r requirements.txt
 python code/reproduce_tables.py
+python code/paper_tables.py                  # results tables and in-text numbers
+python code/paper_tables.py --check paper.tex  # compare with the manuscript source
 ```
 
 No model is refitted. Re-running the experiments themselves requires the datasets (identifiers in the paper's dataset table) and the notebooks in `notebooks/`; set `CALIB_ROOT` to the project folder.
@@ -55,6 +58,7 @@ No model is refitted. Re-running the experiments themselves requires the dataset
 | v4–v5 | 9–11 Nov 2026 | Inference with datasets as units (paired t, Holm, exact sign-flip); `reproduce_paper()`, `paper_numbers()` |
 | v6 | 25–26 Nov 2026 | `diabetes130` re-run with patient-grouped folds; dataset-level geometric mean as headline E:O |
 | v9 | 5–6 Dec 2026 | Manuscript restructured for MDPI; legacy intercept excluded by default; arm-by-learner intercept table |
+| v11 | 6 Dec 2026 | `paper_tables.py`: all results tables recomputed from the metric tables and checked against the manuscript (715 numbers, no mismatch) |
 
 ## Licence
 
