@@ -90,4 +90,11 @@ The autoencoder tranche also needs `torch`. The harness writes one `.npz` file p
 
 ## Licence
 
-Code: MIT (see `LICENSE`). Metric tables: CC BY 4.0. No dataset is redistributed here; each must be obtained from its source and keeps that source's licence and terms of use.
+Code: MIT (see `LICENSE`). Metric tables: CC BY 4.0. No dataset is redistributed here; each must be obtained from its source and keeps that source's licence and terms of use. The two Kaggle datasets are listed as follows (checked 6 Dec 2026):
+
+| Dataset | Kaggle page | Licence stated there |
+|---|---|---|
+| `brfss` | alexteboul/diabetes-health-indicators-dataset | CC0: Public Domain |
+| `stroke` | fedesoriano/stroke-prediction-dataset | "Data files © Original Authors" (no open licence; the original source is not documented) |
+
+For the OpenML and UCI datasets see the licence on each source page (identifiers in the paper's Table 1).
