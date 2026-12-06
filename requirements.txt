@@ -1,3 +1,5 @@
+# Version floors. requirements-lock.txt pins the environment in which every
+# results table was regenerated and checked against the manuscript.
 numpy>=1.24
 pandas>=2.0
 pyarrow>=12
@@ -8,3 +10,6 @@ xgboost>=2.0
 lightgbm>=4.0
 statsmodels>=0.14
 matplotlib>=3.7
+ucimlrepo>=0.0.7
+# Needed only to re-run the representation (autoencoder) experiment:
+# torch>=2.0

@@ -151,9 +151,8 @@ def analytic_correction(p, prev_train_resampled: float, prev_target: float):
     Dividing the odds by that factor restores the original prior. At a 5%
     population prevalence and a balanced resampled training set the factor
     is 19: an actual 4% risk is reported as 44%, roughly eleven times too
-    large. Nothing in AUROC or F1 reveals this, because the transformation
-    is monotone and both metrics are invariant to monotone transformations.
-    That invariance is why the field has not noticed.
+    large. AUROC does not register this, because the transformation is
+    monotone and AUROC is invariant to monotone transformations.
     """
     pr, p0 = float(prev_train_resampled), float(prev_target)
     if not (0 < pr < 1 and 0 < p0 < 1):
@@ -171,15 +170,12 @@ def empirical_intercept_correction(p, mean_observed: float):
     predicted probability match the observed event rate. This is Platt
     scaling with the slope fixed at one: one scalar, no refitting, no model.
 
-    It exists because the analytic correction assumes the model's effective
-    prior is the one recorded at training time. For random over- and
-    under-sampling, and for class weighting, that assumption is close to
-    exact. For SMOTE it is not:
-    synthetic minority points alter the decision geometry as well as the
-    prior, so the realised shift is smaller than the nominal one and the
-    analytic correction overshoots. Reporting both corrections, and the gap
-    between them, is a result in its own right -- it is direct evidence that
-    SMOTE does something beyond reweighting the classes.
+    LEGACY DIAGNOSTIC. This version matches the mean of the evaluation-fold
+    predictions to the calibration-slice rate, so it uses evaluation-fold
+    predictions and is stored as recalibration="intercept". It is excluded
+    from every analysis (see analysis_v9.py). The held-out intercept reported
+    in the paper is calslice_intercept_correction() below
+    (recalibration="intercept_cal").
     """
     p = _clip(p)
     o = float(mean_observed)
@@ -383,7 +379,7 @@ def collect(strategies=("raw", "platt", "iso", "analytic", "intercept",
                     # weighting the training matrix is untouched, so the
                     # nominal prevalence implies a factor of 1 and the
                     # correction silently does nothing. See prior_after()
-                    # in harness_v2.py. The fallback keeps results written
+                    # in harness_v3.py. The fallback keeps results written
                     # before that field existed readable.
                     #
                     # prev_cal, not prev_test: the natural prevalence is

@@ -128,8 +128,8 @@ def compute(main, fp):
     gm = np.exp(l.groupby(level=[0, 1]).mean()).unstack()
     T["intercept-clf"] = {LEARNER_LABEL[c]: list(gm.loc[ARMS, c]) for c in LEARNERS}
     X["intercept_gm_range"] = (gm.values.min(), gm.values.max())
-    cell = ic.groupby(["method", "classifier", "dataset"]).eo_ratio.mean()
-    X["intercept_cell_mean_range"] = (cell.min(), cell.max())
+    cell = np.exp(l)   # geometric mean over folds, per dataset x arm x learner
+    X["intercept_cell_gm_range"] = (cell.min(), cell.max())
     s0 = raw.groupby(["method", "classifier"]).cal_slope.mean()
     s1 = ic.groupby(["method", "classifier"]).cal_slope.mean()
     X["slope_max_abs_diff"] = (s1 - s0).abs().max()
@@ -184,7 +184,42 @@ def compute(main, fp):
     T["ae"] = {ARM_LABEL[a]: list(t.loc[a]) for a in four_arms}
     # ---- other in-text numbers
     xg = raw[(raw.classifier == "xgboost") & (raw.method == "smote")]
-    X["fig1_smote_xgb_eo"] = xg.eo_ratio.mean()
+    X["fig2_smote_xgb_eo"] = xg.eo_ratio.mean()
+    # Section 3.1.2: training rows under undersampling vs weighting on the five
+    # smaller datasets. Model-training partition = 80% (outer CV) x 80% (slice
+    # held out) of n; undersampling keeps twice its positives. n is the dataset
+    # size recorded in the harness, the prevalence the observed event rate.
+    import harness_v3 as H3
+    small = ["pima", "cervical", "thyroid_sick", "stroke", "mammography"]
+    prev = raw[raw.method == "none"].groupby("dataset").obs_rate.mean()
+    n_fit = {d: H3.DATASETS[d].expected_n * 0.8 * 0.8 for d in small}
+    X["rows_weighting_small"] = (min(n_fit.values()), max(n_fit.values()))
+    X["rows_rus_small"] = (min(2 * prev[d] * n_fit[d] for d in small),
+                           max(2 * prev[d] * n_fit[d] for d in small))
+    # Section 3.4.1: SMOTE under the two boosting learners, prevalence
+    # experiment, E:O per learner x dataset x prevalence.
+    sm = pv[(pv.method == "smote") & pv.classifier.isin(["xgboost", "lightgbm"])]
+    e = sm.groupby(["classifier", "dataset", "prevalence"]).eo_ratio.mean()
+    X["smote_boosting_prev_eo_range"] = (e.min(), e.max())
+    # Section 4.2: median calibration intercept of logistic regression,
+    # prevalence experiment, pooled over diabetes130 and brfss.
+    lr = pv[pv.classifier == "logreg"].pivot_table(index="method", columns="prevalence",
+                                                   values="cal_intercept", aggfunc="median")
+    for a in ("rus", "smote", "class_weight", "none"):
+        X[f"logreg_median_intercept_{a}_1%_10%"] = (lr.loc[a, 0.01], lr.loc[a, 0.10])
+    # Section 4.4: main-grid E:O of the boosting learners per dataset.
+    bo = raw[raw.classifier.isin(["xgboost", "lightgbm"])]
+    eb = bo.groupby(["dataset", "classifier", "method"]).eo_ratio.mean()
+    two = eb[eb.index.get_level_values(0).isin(["brfss", "diabetes130"])]
+    fam = two[two.index.get_level_values(2).isin(["smote", "borderline_smote", "adasyn"])]
+    ros = two[two.index.get_level_values(2) == "ros"]
+    X["smote_family_boosting_brfss_diab_eo_range"] = (fam.min(), fam.max())
+    X["ros_boosting_brfss_diab_eo_range"] = (ros.min(), ros.max())
+    X["smote_boosting_mammography_eo_lgbm_xgb"] = (eb.loc[("mammography", "lightgbm", "smote")],
+                                                   eb.loc[("mammography", "xgboost", "smote")])
+    # Section 3.5: ECE and E:O under class weighting, 5% and 1%.
+    X["cw_ece_5%_1%"] = (T["prev-ece"]["Class weighting"][2], T["prev-ece"]["Class weighting"][0])
+    X["cw_eo_5%_1%"] = (T["prev-eo"]["Class weighting"][2], T["prev-eo"]["Class weighting"][0])
     return T, X
 
 
@@ -193,7 +228,8 @@ NUM = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?:/\d+)?")
 
 
 def tex_tables(path):
-    src = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
     out = {}
     for m in re.finditer(r"\\label\{tab:([\w-]+)\}(.*?)\\end\{tabular\}", src, re.S):
         body = m.group(2).split("\\midrule", 1)[-1]

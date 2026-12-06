@@ -10,30 +10,56 @@ The study fits 10,565 tasks (seven public clinical datasets, six balancing arms 
 
 | Path | What it is |
 |---|---|
-| `code/harness_v3.py` | Experimental harness: data loading, splits, balancing arms, classifiers, prediction store (main grid, prevalence, fixed-positives and representation experiments) |
-| `code/harness_v4.py` | Same harness with patient-grouped folds for `diabetes130` (`StratifiedGroupKFold` on `patient_nbr`) |
-| `code/run_grouped_v6.py` | Server script that re-ran `diabetes130` with patient-grouped folds |
-| `code/audit_diabetes130_v6.py` | Patient-overlap audit of the original `diabetes130` folds |
-| `code/analysis_v5.py` | Metrics, corrections and all statistics of the paper |
-| `code/analysis_v6.py` | Merges the grouped `diabetes130` rerun with the other six datasets |
-| `code/analysis_v9.py` | Defaults used in the v9 manuscript (legacy test-fold intercept and SMOTEENN excluded) |
-| `code/reproduce_tables.py` | Prints every results table and in-text statistic from the metric tables |
-| `code/paper_tables.py` | Recomputes every results table of the paper and, with `--check`, compares each printed number with the LaTeX source |
-| `code/intercept_by_arm_learner.py` | The table of E:O after the held-out intercept, by arm and learner |
-| `notebooks/` | Colab notebooks used to run the experiments and draw the figures |
+| `code/harness_v3.py` | Experimental harness that produced the results for six datasets (all except `diabetes130`): data loading, splits, balancing arms, classifiers, prediction store |
+| `code/harness_v4.py` | The same harness with patient-grouped folds; produced every `diabetes130` result |
+| `code/run_grouped_v6.py` | Server script that ran `harness_v4.py` on `diabetes130` |
+| `code/audit_diabetes130_v6.py` | Patient-overlap audit of the earlier, encounter-split `diabetes130` folds |
+| `code/analysis_v5.py` | Metrics, corrections, statistics and plotting functions |
+| `code/analysis_v6.py` | Builds the two metric tables from the prediction store (grouped `diabetes130` rerun + the other six datasets) |
+| `code/analysis_v9.py` | Analysis defaults of the paper (legacy test-fold intercept and SMOTEENN excluded) |
+| `code/paper_tables.py` | Recomputes every results table and in-text statistic of the paper; with `--check` compares each printed number with the manuscript source |
+| `code/reproduce_tables.py` | Earlier, longer printout of the same tables (kept for continuity) |
+| `code/intercept_by_arm_learner.py` | Table 10 on its own |
+| `code/make_figures.py` | Figures 2–4 from the prediction store |
+| `notebooks/` | Colab notebooks used to run the experiments (`Calibration_Study_v5`, `_v6`) and to draw the figures (`Figures_v6`); they mount Google Drive and are kept as run records |
 | `results/per_task_metrics_v6.parquet` | One row per task and correction state (58,500 rows) |
 | `results/per_task_metrics_fixedpos_v6.parquet` | Fixed-positives experiment (8,640 rows) |
+| `requirements.txt`, `requirements-lock.txt` | Version floors; the exact environment in which the tables were reproduced (Python 3.13) |
 
 ## Reproduce the tables
 
 ```bash
-pip install -r requirements.txt
-python code/reproduce_tables.py
-python code/paper_tables.py                  # results tables and in-text numbers
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-lock.txt          # or requirements.txt
+python code/paper_tables.py                    # every results table and in-text number
 python code/paper_tables.py --check paper.tex  # compare with the manuscript source
 ```
 
-No model is refitted. Re-running the experiments themselves requires the datasets (identifiers in the paper's dataset table) and the notebooks in `notebooks/`; set `CALIB_ROOT` to the project folder.
+No model is refitted; this takes about a minute.
+
+| Paper | Source |
+|---|---|
+| Tables 3–22 and the statistics quoted in Sections 3–5 | `paper_tables.py` (Table 10 also `intercept_by_arm_learner.py`) |
+| Tables 1–2 (datasets, classifier settings) | `harness_v3.py` / `harness_v4.py`: `DATASETS`, `get_classifier` |
+| Figure 1 (pipeline) | drawn in the manuscript source (TikZ) |
+| Figures 2–4 | `make_figures.py`, which needs the prediction store |
+
+## Prediction store
+
+The figures, and any metric not in the two exported tables, are computed from the stored per-task predictions (`.npz`, one file per task, with labels, raw and recalibrated probabilities, calibration-slice predictions and task metadata). The store is not in this repository because of its size; it is available from the corresponding author on request. With it:
+
+```bash
+python code/make_figures.py --store results_v2 --grouped results_v4_grouped --out figs
+```
+
+## Re-running the experiments
+
+Set `CALIB_ROOT` to a working folder. Five datasets are downloaded by the harness (OpenML ids 37, 38, 310; UCI ids 296 and 383 via `ucimlrepo`). Two are distributed only through Kaggle and must be placed in `$CALIB_ROOT/data/` by hand:
+
+- `healthcare-dataset-stroke-data.csv` (Kaggle, "Stroke Prediction Dataset")
+- `diabetes_binary_health_indicators_BRFSS2015.csv` (Kaggle, "Diabetes Health Indicators Dataset")
+
+The autoencoder tranche also needs `torch`. The harness writes one `.npz` file per task; `analysis_v6.collect_v6()` turns the store into the two metric tables. Results under other library versions may differ in the last digits (Section 2.4 of the paper).
 
 ## Names in the code and in the paper
 
@@ -48,6 +74,8 @@ No model is refitted. Re-running the experiments themselves requires the dataset
 | `recalibration="platt"`, `"iso"` | Platt scaling, isotonic regression |
 | `recalibration="intercept"` | earlier diagnostic estimated on the evaluation fold; excluded by default |
 | `method="smote_enn"` | SMOTEENN, run on five datasets only; excluded by default |
+| `classifier="mlp"` | available in the harness, not used in the paper |
+| `hierarchical_model()` | mixed-effects model of earlier versions; disabled in `analysis_v9.py`, not used in the paper |
 
 ## Version history
 
@@ -58,8 +86,8 @@ No model is refitted. Re-running the experiments themselves requires the dataset
 | v4–v5 | 9–11 Nov 2026 | Inference with datasets as units (paired t, Holm, exact sign-flip); `reproduce_paper()`, `paper_numbers()` |
 | v6 | 25–26 Nov 2026 | `diabetes130` re-run with patient-grouped folds; dataset-level geometric mean as headline E:O |
 | v9 | 5–6 Dec 2026 | Manuscript restructured for MDPI; legacy intercept excluded by default; arm-by-learner intercept table |
-| v11 | 6 Dec 2026 | `paper_tables.py`: all results tables recomputed from the metric tables and checked against the manuscript (715 numbers, no mismatch) |
+| v11 | 6 Dec 2026 | `paper_tables.py` recomputes every results table and in-text statistic and checks them against the manuscript (715 table numbers, no mismatch); `make_figures.py`; lock file; import-time `pip install` and global warning filter removed from the harnesses (no effect on any result) |
 
 ## Licence
 
-Code: MIT (see `LICENSE`). Metric tables: CC BY 4.0. The datasets keep their original licences.
+Code: MIT (see `LICENSE`). Metric tables: CC BY 4.0. No dataset is redistributed here; each must be obtained from its source and keeps that source's licence and terms of use.

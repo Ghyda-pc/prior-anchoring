@@ -13,7 +13,7 @@ results_v4_grouped/ and results_v4_grouped_fixedpos/ with config version
 --- original v3 header follows ---
 harness_v3.py
 ==========
-v3 = harness_v2.py plus ONE optional design, "fixedpos" (Experiment IIb),
+v3 = harness_v2.py (an earlier version, not included in this repository) plus ONE optional design, "fixedpos" (Experiment IIb),
 added on 8 Nov 2026 for the prevalence-versus-sample-size question:
 
     Experiment II lowers prevalence by dropping positives, so a lower
@@ -74,26 +74,13 @@ from dataclasses import dataclass, asdict, field
 from typing import Callable, Dict, List, Optional, Tuple
 
 
-# --------------------------------------------------------------------------
-# Bootstrap: numpy and pandas are imported at module scope, so
-# ensure_dependencies() below cannot rescue them -- the import would already
-# have failed. Only these two are handled here, and only when the import
-# genuinely fails. On Colab, on any machine that has run this before, and in
-# every parallel worker, the try block succeeds and nothing happens.
-# --------------------------------------------------------------------------
-try:
-    import numpy as np
-    import pandas as pd
-except ImportError:                                  # pragma: no cover
-    import subprocess
-    print("numpy/pandas missing -- installing them to bootstrap the harness",
-          flush=True)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q",
-                    "numpy>=1.24", "pandas>=2.0"], check=False)
-    import numpy as np
-    import pandas as pd
-
-warnings.filterwarnings("ignore")
+# numpy and pandas are required at import time; install them from
+# requirements.txt. (The runs that produced the paper used an import-time
+# pip bootstrap and a global warning filter here; both were removed in the
+# public release because they change the caller's environment. Neither
+# affects any prediction or metric.)
+import numpy as np
+import pandas as pd
 
 # --------------------------------------------------------------------------
 # Paths
@@ -175,7 +162,7 @@ DEPENDENCIES: List[Tuple[str, str, str, str]] = [
     ("ucimlrepo",        "ucimlrepo>=0.0.7",         "core",
      "fetches cervical and diabetes130"),
     ("statsmodels",      "statsmodels>=0.14",        "core",
-     "mixed-effects model in analysis_v2.py"),
+     "mixed-effects model in analysis_v5.py (not used in the paper)"),
     ("matplotlib",       "matplotlib>=3.7",          "core",
      "Figures 1 and 2"),
     ("torch",            "torch>=2.0",               "experiment",
@@ -476,14 +463,14 @@ DATASETS: Dict[str, DatasetSpec] = {
         _local_csv("healthcare-dataset-stroke-data.csv", "stroke",
                    lambda s: pd.to_numeric(s, errors="coerce") > 0, drop=["id"]),
         "Kaggle (manual CSV into data/)", "low", 5110, "4.9%",
-        "Optional. The study stands without it."),
+        "Kaggle only: place the CSV in data/ by hand."),
     "brfss": DatasetSpec(
         "brfss",
         _local_csv("diabetes_binary_health_indicators_BRFSS2015.csv",
                    "Diabetes_binary",
                    lambda s: pd.to_numeric(s, errors="coerce") > 0),
         "Kaggle (manual CSV into data/)", "moderate", 253680, "13.9%",
-        "Optional. Largest; use only if time allows."),
+        "Kaggle only: place the CSV in data/ by hand. Largest dataset."),
 }
 
 _CACHE: Dict[str, Tuple[pd.DataFrame, np.ndarray]] = {}
@@ -661,7 +648,7 @@ def coerce_frame(X: pd.DataFrame) -> pd.DataFrame:
 # training matrix. For a resampler those coincide; for class weighting they
 # do not, because the rows are untouched and only their weights change.
 # prior_after() below returns the effective prior for both mechanisms, and
-# it is what the analytic correction in analysis_v2.py consumes.
+# it is what the analytic correction in analysis_v5.py consumes.
 
 
 def get_sampler(method: str, seed: int):
