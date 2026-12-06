@@ -1,5 +1,7 @@
 """
-v6 audit: patient independence in diabetes130 (review item M5 / Section 7.2).
+audit_patient_overlap.py -- patient independence in the earlier,
+encounter-level diabetes130 folds (the reason diabetes130 was rerun with
+patient-grouped folds).
 
 Nothing is refitted. The outer folds and the calibration slice are fully
 determined by y and the recorded seeds, so they are rebuilt here and checked
@@ -8,14 +10,14 @@ rows_fit_sha, rows_cal_sha). Each test encounter is then linked to
 patient_nbr and flagged "overlap" if the same patient also appears in that
 fold's model-training partition.
 
-Outputs (in PROJECT/audit_v6/):
+Outputs (in CALIB_ROOT/audit/):
   diabetes130_overlap_by_fold.csv   share of test encounters with overlap
   diabetes130_task_groups.csv       E:O per task, per group, per correction
   diabetes130_audit_summary.csv     arm-vs-control and corrected E:O by group
 and a printed verdict.
 
-Usage in Colab, after the notebook's first cell (Drive mounted, CALIB_ROOT set):
-  import audit_diabetes130_v6 as AU; AU.run()
+Usage (CALIB_ROOT set, encounter-level store in CALIB_ROOT/results_v2/):
+  import audit_patient_overlap as AU; AU.run()
 """
 from __future__ import annotations
 
@@ -25,11 +27,11 @@ import os
 import numpy as np
 import pandas as pd
 
-import harness_v3 as H
-from analysis_v5 import analytic_correction, calslice_intercept_correction
+import harness as H
+from analysis import analytic_correction, calslice_intercept_correction
 
 DATASET = "diabetes130"
-OUT_DIR = os.path.join(H.ROOT, "audit_v6")
+OUT_DIR = os.path.join(H.ROOT, "audit")
 PRIMARY = [("class_weight", "random_forest"), ("class_weight", "extra_trees"),
            ("ros", "random_forest"), ("ros", "extra_trees")]
 
@@ -76,7 +78,7 @@ def _eo(p, y):
 # --------------------------------------------------------------------------
 def run(results_dir: str | None = None, verbose: bool = True) -> pd.DataFrame:
     os.makedirs(OUT_DIR, exist_ok=True)
-    rd = results_dir or H.RESULTS_DIR
+    rd = results_dir or H.RESULTS_DIR_ORIGINAL
     X, y = H.load_dataset(DATASET)
     y = np.asarray(y).astype(int)
     pid = patient_ids(y)
@@ -90,7 +92,7 @@ def run(results_dir: str | None = None, verbose: bool = True) -> pd.DataFrame:
         if (m.get("dataset") != DATASET or m.get("prevalence") is not None
                 or m.get("representation", "raw") != "raw"
                 or m.get("design", "standard") != "standard"
-                or m.get("config_version") != H.CONFIG_VERSION):
+                or m.get("config_version") != H.CONFIG_VERSION_ORIGINAL):
             continue
         key = (m["repeat"], m["fold"])
         if key not in cache:

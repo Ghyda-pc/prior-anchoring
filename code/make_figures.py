@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 os.environ.setdefault("CALIB_ROOT", os.path.dirname(HERE))
 
-import analysis_v5 as A  # noqa: E402
+import analysis as A  # noqa: E402
 
 
 def link_tasks(store, grouped, dest, classifier="xgboost", representation="raw"):
@@ -49,7 +49,7 @@ def link_tasks(store, grouped, dest, classifier="xgboost", representation="raw")
             m = json.loads(str(r["meta"]))
             if (m["classifier"] == classifier and m.get("prevalence") is None
                     and m.get("representation", "raw") == representation
-                    and m["dataset"] != "stroke"          # excluded since v12
+                    and m["dataset"] not in A.EXCLUDED_DATASETS
                     and keep(m["dataset"])):
                 os.symlink(os.path.join(src, fn), os.path.join(dest, fn))
                 counts[key] += 1

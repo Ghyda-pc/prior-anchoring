@@ -2,7 +2,7 @@
 tables, and optionally check them against the LaTeX source.
 
 Nothing here is typed in from the paper: every value is computed from
-results/per_task_metrics_v6.parquet and results/per_task_metrics_fixedpos_v6.parquet.
+results/per_task_metrics.parquet and results/per_task_metrics_fixedpos.parquet.
 In --check mode the numbers printed in each LaTeX table are read from the .tex
 file and compared with the recomputed values, rounded to the number of
 decimals the paper prints.
@@ -26,8 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 os.environ.setdefault("CALIB_ROOT", ROOT)
-import analysis_v12  # noqa: E402,F401  (patches analysis_v5: legacy intercept, SMOTEENN and stroke excluded)
-import analysis_v5 as A  # noqa: E402
+import analysis as A  # noqa: E402  (defaults: six datasets, seven arms, held-out intercept)
 
 ARMS = list(A.ARMS)
 LEARNERS = ["logreg", "random_forest", "extra_trees", "xgboost", "lightgbm"]
@@ -74,7 +73,7 @@ def compute(main, fp):
     X["auroc_range"] = h.auroc.max() - h.auroc.min()
     X["obs_rate"] = h.obs_rate.unique()
     # ---- each arm vs control
-    r = A.arms_vs_control_v5(main)
+    r = A.arms_vs_control_exact(main)
     T["ci"] = {ARM_LABEL[x.a]: [np.exp(x["mean"]), np.exp(x.ci[0]), np.exp(x.ci[1]), x.n_a_higher, len(DATASETS),
                                 x.p_t, x.p_holm, x.p_signflip, x.p_signflip_holm] for _, x in r.iterrows()}
     X["iut_p_t"], X["iut_p_sf"] = r.attrs["iut_p_t"], r.attrs["iut_p_signflip"]
@@ -189,7 +188,7 @@ def compute(main, fp):
     # smaller datasets. Model-training partition = 80% (outer CV) x 80% (slice
     # held out) of n; undersampling keeps twice its positives. n is the dataset
     # size recorded in the harness, the prevalence the observed event rate.
-    import harness_v3 as H3
+    import harness as H3
     small = ["pima", "cervical", "thyroid_sick", "mammography"]
     prev = raw[raw.method == "none"].groupby("dataset").obs_rate.mean()
     n_fit = {d: H3.DATASETS[d].expected_n * 0.8 * 0.8 for d in small}
@@ -374,8 +373,8 @@ if __name__ == "__main__":
     ap.add_argument("--rewrite", nargs=2, metavar=("TEX_IN", "TEX_OUT"),
                     help="write a copy of TEX_IN with every results-table number recomputed")
     args = ap.parse_args()
-    main = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics_v6.parquet"))
-    fp = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics_fixedpos_v6.parquet"))
+    main = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics.parquet"))
+    fp = pd.read_parquet(os.path.join(ROOT, "results", "per_task_metrics_fixedpos.parquet"))
     T, X = compute(main, fp)
     pd.set_option("display.width", 220)
     for name, rows in T.items():

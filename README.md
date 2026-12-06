@@ -10,21 +10,16 @@ The study fits 9,690 tasks (six public clinical datasets, six balancing arms and
 
 | Path | What it is |
 |---|---|
-| `code/harness_v3.py` | Experimental harness that produced the results for six datasets (all except `diabetes130`): data loading, splits, balancing arms, classifiers, prediction store |
-| `code/harness_v4.py` | The same harness with patient-grouped folds; produced every `diabetes130` result |
-| `code/run_grouped_v6.py` | Server script that ran `harness_v4.py` on `diabetes130` |
-| `code/audit_diabetes130_v6.py` | Patient-overlap audit of the earlier, encounter-split `diabetes130` folds |
-| `code/analysis_v5.py` | Metrics, corrections, statistics and plotting functions |
-| `code/analysis_v6.py` | Builds the two metric tables from the prediction store (grouped `diabetes130` rerun + the other six datasets) |
-| `code/analysis_v9.py` | Analysis defaults up to v11 (legacy test-fold intercept and SMOTEENN excluded) |
-| `code/analysis_v12.py` | Analysis defaults of the paper: as v9, and the Kaggle `stroke` dataset excluded (see below) |
-| `code/paper_tables.py` | Recomputes every results table and in-text statistic of the paper; with `--check` compares each printed number with the manuscript source |
-| `code/reproduce_tables.py` | Earlier, longer printout of the same tables (kept for continuity) |
-| `code/intercept_by_arm_learner.py` | Table 10 on its own |
+| `code/harness.py` | Experimental harness: data loading, splits, balancing arms, classifiers, prediction store |
+| `code/run_server.py` | Server script that ran `diabetes130` with patient-grouped folds |
+| `code/audit_patient_overlap.py` | Patient-overlap audit of the earlier, encounter-level `diabetes130` folds |
+| `code/analysis.py` | Metrics, corrections, statistics and plotting functions; its defaults match the paper |
+| `code/export_metrics.py` | Builds the two metric tables in `results/` from the prediction store |
+| `code/paper_tables.py` | Recomputes every results table and in-text statistic of the paper; `--check` compares each printed number with the manuscript source |
+| `code/reproduce_tables.py` | Longer printout of the same statistics, in paper order |
 | `code/make_figures.py` | Figures 2–4 from the prediction store |
-| `notebooks/` | Colab notebooks used to run the experiments (`Calibration_Study_v5`, `_v6`) and to draw the figures (`Figures_v6`); they mount Google Drive and are kept as run records |
-| `results/per_task_metrics_v6.parquet` | One row per task and correction state (58,500 rows) |
-| `results/per_task_metrics_fixedpos_v6.parquet` | Fixed-positives experiment (8,640 rows) |
+| `results/per_task_metrics.parquet` | One row per task and correction state (58,500 rows) |
+| `results/per_task_metrics_fixedpos.parquet` | Fixed-positives experiment (8,640 rows) |
 | `requirements.txt`, `requirements-lock.txt` | Version floors; the exact environment in which the tables were reproduced (Python 3.13) |
 
 ## Reproduce the tables
@@ -40,8 +35,8 @@ No model is refitted; this takes about a minute.
 
 | Paper | Source |
 |---|---|
-| Tables 3–22 and the statistics quoted in Sections 1–5 | `paper_tables.py` (Table 10 also `intercept_by_arm_learner.py`; further statistics in `reproduce_tables.py`) |
-| Tables 1–2 (datasets, classifier settings) | `harness_v3.py` / `harness_v4.py`: `DATASETS`, `get_classifier` |
+| Tables 3–22 and the statistics quoted in Sections 1–5 | `paper_tables.py` (further statistics in `reproduce_tables.py`) |
+| Tables 1–2 (datasets, classifier settings) | `harness.py`: `DATASETS`, `get_classifier` |
 | Figure 1 (pipeline) | drawn in the manuscript source (TikZ) |
 | Figures 2–4 | `make_figures.py`, which needs the prediction store |
 
@@ -55,13 +50,15 @@ python code/make_figures.py --store results_v2 --grouped results_v4_grouped --ou
 
 ## Re-running the experiments
 
-Set `CALIB_ROOT` to a working folder. Five datasets are downloaded by the harness (OpenML ids 37, 38, 310; UCI ids 296 and 383 via `ucimlrepo`). One is distributed only through Kaggle and must be placed in `$CALIB_ROOT/data/` by hand: `diabetes_binary_health_indicators_BRFSS2015.csv` ("Diabetes Health Indicators Dataset").
+Set `CALIB_ROOT` to a working folder. Five datasets are downloaded by the harness (OpenML ids 37, 38, 310; UCI ids 296 and 383 via `ucimlrepo`). One is distributed only through Kaggle and must be placed in `$CALIB_ROOT/data/` by hand: `diabetes_binary_health_indicators_BRFSS2015.csv` ("Diabetes Health Indicators Dataset"). The representation experiment also needs `torch`.
+
+The results were produced in two runs of the harness. The datasets without a patient identifier were run with encounter-level folds (`results_v2/`, `results_v3_fixedpos/`, config version `v2`); `diabetes130`, which has repeat patients, was run with patient-grouped folds (`results_v4_grouped/`, `results_v4_grouped_fixedpos/`, config version `v4g`). `harness.py` does both: for a dataset without a patient identifier it behaves exactly as the first run. `export_metrics.collect_all()` combines the two stores into the tables in `results/`. Results under other library versions may differ in the last digits (Section 2.4 of the paper).
+
+The files exactly as they were run, under their original names, are kept on the [`archive/v12-run-code`](https://github.com/Ghyda-pc/prior-anchoring/tree/archive/v12-run-code) branch.
 
 ## Excluded dataset: `stroke`
 
-The original grid also contained the Kaggle "Stroke Prediction Dataset" (`healthcare-dataset-stroke-data.csv`). Its origin is undocumented, and Gibson et al. (BMC Medicine, 2026, doi:10.1186/s12916-026-04981-y) could not verify its authenticity. From v12 it is excluded from every analysis by `analysis_v12.py`; its tasks remain in the exported metric tables, and `clean(df, include_excluded_datasets=True)` keeps them. With it included, every balancing arm still exceeds the control in every dataset, and the analytic correction still over-corrects random forest and extremely randomised trees in every dataset.
-
-The autoencoder tranche also needs `torch`. The harness writes one `.npz` file per task; `analysis_v6.collect_v6()` turns the store into the two metric tables. Results under other library versions may differ in the last digits (Section 2.4 of the paper).
+The original grid also contained the Kaggle "Stroke Prediction Dataset" (`healthcare-dataset-stroke-data.csv`). Its origin is undocumented, and Gibson et al. (BMC Medicine, 2026, doi:10.1186/s12916-026-04981-y) could not verify its authenticity. It is excluded from every analysis (`analysis.EXCLUDED_DATASETS`); its tasks remain in the exported metric tables, and `analysis.clean(df, include_excluded_datasets=True)` keeps them. With it included, every balancing arm still exceeds the control in every dataset, and the analytic correction still over-corrects random forest and extremely randomised trees in every dataset.
 
 ## Names in the code and in the paper
 
@@ -69,27 +66,14 @@ The autoencoder tranche also needs `torch`. The harness writes one `.npz` file p
 |---|---|
 | `experiment="main"` | main grid |
 | `experiment="prevalence"` | prevalence experiment |
-| `design="fixedpos"`, `per_task_metrics_fixedpos_v6.parquet` | fixed-positives experiment |
+| `design="fixedpos"`, `per_task_metrics_fixedpos.parquet` | fixed-positives experiment |
 | `experiment="autoencoder"` | representation experiment |
 | `recalibration="intercept_cal"` | held-out intercept correction (estimated on the calibration slice) |
 | `recalibration="analytic"` | analytic prior correction |
 | `recalibration="platt"`, `"iso"` | Platt scaling, isotonic regression |
 | `recalibration="intercept"` | earlier diagnostic estimated on the evaluation fold; excluded by default |
-| `method="smote_enn"` | SMOTEENN, run on five datasets only; excluded by default |
+| `method="smote_enn"` | SMOTEENN, run on a subset of datasets only; excluded by default |
 | `classifier="mlp"` | available in the harness, not used in the paper |
-| `hierarchical_model()` | mixed-effects model of earlier versions; disabled in `analysis_v9.py`, not used in the paper |
-
-## Version history
-
-| Version | Date | Change |
-|---|---|---|
-| v2 | 6 Nov 2026 | Paired seeding across arms, folds and learners; all experiments re-run |
-| v3 | 8 Nov 2026 | Held-out (calibration-slice) intercept; fixed-positives experiment |
-| v4–v5 | 9–11 Nov 2026 | Inference with datasets as units (paired t, Holm, exact sign-flip); `reproduce_paper()`, `paper_numbers()` |
-| v6 | 25–26 Nov 2026 | `diabetes130` re-run with patient-grouped folds; dataset-level geometric mean as headline E:O |
-| v9 | 5–6 Dec 2026 | Manuscript restructured for MDPI; legacy intercept excluded by default; arm-by-learner intercept table |
-| v12 | 6 Dec 2026 | `stroke` excluded (`analysis_v12.py`); every table and in-text statistic recomputed on six datasets; `paper_tables.py --rewrite` writes recomputed tables into the manuscript |
-| v11 | 6 Dec 2026 | `paper_tables.py` recomputes every results table and in-text statistic and checks them against the manuscript (715 table numbers, no mismatch); `make_figures.py`; lock file; import-time `pip install` and global warning filter removed from the harnesses (no effect on any result) |
 
 ## Licence
 

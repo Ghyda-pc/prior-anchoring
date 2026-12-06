@@ -1,24 +1,26 @@
 """
-harness_v3.py
-==========
-v3 = harness_v2.py (an earlier version, not included in this repository) plus ONE optional design, "fixedpos" (Experiment IIb),
-added on 8 Nov 2026 for the prevalence-versus-sample-size question:
+harness.py -- experimental harness (data, splits, balancing arms, classifiers,
+prediction store).
 
-    Experiment II lowers prevalence by dropping positives, so a lower
-    prevalence also means fewer minority cases. In "fixedpos" the number of
-    positives is held FIXED across levels (the count Experiment II had at
-    1%) and prevalence is varied by dropping negatives instead.
+Two settings of this file produced the results in the paper:
 
-Everything else is byte-for-byte the v2 pipeline. Tasks with the default
-design="standard" have exactly the same task ids, seeds and result paths as
-in harness_v2.py, so results_v2/ is read and resumed unchanged. fixedpos
-results go to their own folder, results_v3_fixedpos/, and can never be mixed
-into Experiments I-III.
+* Six datasets were run with encounter-level splits, writing to results_v2/
+  (and results_v3_fixedpos/ for the fixed-positives experiment) under
+  CONFIG_VERSION "v2". For any dataset without a patient identifier this file
+  behaves exactly as that run did.
+* diabetes130, which has repeat patients, was rerun with patient-grouped
+  folds (StratifiedGroupKFold for the outer folds, a group-wise calibration
+  slice, and an assertion that no patient crosses fit / cal / test), writing
+  to results_v4_grouped/ and results_v4_grouped_fixedpos/ under
+  CONFIG_VERSION "v4g". These are the defaults below.
 
-Experiment harness for:
+The files exactly as they were run are kept on the archive/v12-run-code
+branch of the repository (harness_v3.py and harness_v4.py).
 
-    "Beyond Accuracy: Quantifying the Calibration Cost of Resampling
-     in Imbalanced Clinical Risk Prediction"
+Study: "Analytic Prior Correction After Class Balancing: Learner-Dependent
+Reliability Across Six Clinical Datasets". The harness can also load the
+Kaggle stroke dataset, which was part of the original grid and is excluded
+from every analysis (see analysis.EXCLUDED_DATASETS).
 
 Design principles
 -----------------
@@ -76,10 +78,12 @@ import pandas as pd
 
 ROOT = os.environ.get("CALIB_ROOT", "/content/drive/MyDrive/calibration_study")
 DATA_DIR = os.path.join(ROOT, "data")
-# v2 writes to its own directory so that v1 results can never be mixed in.
-RESULTS_DIR = os.path.join(ROOT, "results_v2")
-# v3: Experiment IIb (fixed positives) has its own folder.
-RESULTS_DIR_FIXEDPOS = os.path.join(ROOT, "results_v3_fixedpos")
+# Patient-grouped run (diabetes130); see the module docstring.
+RESULTS_DIR = os.path.join(ROOT, "results_v4_grouped")
+RESULTS_DIR_FIXEDPOS = os.path.join(ROOT, "results_v4_grouped_fixedpos")
+# Encounter-level run of the other datasets (CONFIG_VERSION_ORIGINAL).
+RESULTS_DIR_ORIGINAL = os.path.join(ROOT, "results_v2")
+RESULTS_DIR_FIXEDPOS_ORIGINAL = os.path.join(ROOT, "results_v3_fixedpos")
 # Experiment IIb holds the number of positives at the count Experiment II
 # used at this prevalence (its lowest level, which keeps every negative).
 FIXEDPOS_REF_PREV = 0.01
@@ -93,7 +97,8 @@ LOG_DIR = os.path.join(ROOT, "logs")
 # arms were therefore trained -- and in Experiment II also evaluated -- on
 # different rows. v2 derives each random draw from only the fields it should
 # depend on; see TaskSpec below.
-CONFIG_VERSION = "v2"
+CONFIG_VERSION = "v4g"            # patient-grouped run (see the module docstring)
+CONFIG_VERSION_ORIGINAL = "v2"    # encounter-level run of the other datasets
 
 
 def ensure_dirs() -> None:
@@ -150,7 +155,7 @@ DEPENDENCIES: List[Tuple[str, str, str, str]] = [
     ("ucimlrepo",        "ucimlrepo>=0.0.7",         "core",
      "fetches cervical and diabetes130"),
     ("statsmodels",      "statsmodels>=0.14",        "core",
-     "mixed-effects model in analysis_v5.py (not used in the paper)"),
+     "mixed-effects models (optional; not used in the paper)"),
     ("matplotlib",       "matplotlib>=3.7",          "core",
      "Figures 1 and 2"),
     ("torch",            "torch>=2.0",               "experiment",
@@ -489,6 +494,44 @@ def _cache_write(name: str, df: pd.DataFrame) -> None:
             log(f"  (could not cache {name}: {exc})")
 
 
+# Datasets whose rows are encounters of repeat patients. Maps the dataset to
+# a function returning one group id per row, in the harness row order.
+def _diabetes130_groups(y_harness):
+    from ucimlrepo import fetch_ucirepo
+    repo = fetch_ucirepo(id=296)
+    ids = repo.data.ids
+    y_repo = (repo.data.targets.iloc[:, 0].astype(str).str.strip() == "<30") \
+        .astype(int).to_numpy()
+    if len(y_repo) != len(y_harness) or not np.array_equal(y_repo, y_harness):
+        raise RuntimeError("diabetes130: ucimlrepo row order differs from the "
+                           "cached data; patient groups would be misaligned")
+    return ids["patient_nbr"].to_numpy()
+
+
+GROUP_LOADERS = {"diabetes130": _diabetes130_groups}
+_GROUP_CACHE: Dict[str, Optional[np.ndarray]] = {}
+
+
+def load_groups(name: str) -> Optional[np.ndarray]:
+    """Patient id per row, or None for datasets without one. Cached to
+    DATA_DIR so that workers read a file instead of refetching."""
+    if name in _GROUP_CACHE:
+        return _GROUP_CACHE[name]
+    if name not in GROUP_LOADERS:
+        _GROUP_CACHE[name] = None
+        return None
+    path = os.path.join(DATA_DIR, f"{name}__groups.npy")
+    if os.path.exists(path):
+        g = np.load(path, allow_pickle=False)
+    else:
+        _, y = load_dataset(name)
+        g = np.asarray(GROUP_LOADERS[name](np.asarray(y).astype(int)))
+        ensure_dirs()
+        np.save(path, g)
+    _GROUP_CACHE[name] = g
+    return g
+
+
 def load_dataset(name: str, use_cache: bool = True):
     if use_cache and name in _CACHE:
         return _CACHE[name]
@@ -598,7 +641,7 @@ def coerce_frame(X: pd.DataFrame) -> pd.DataFrame:
 # training matrix. For a resampler those coincide; for class weighting they
 # do not, because the rows are untouched and only their weights change.
 # prior_after() below returns the effective prior for both mechanisms, and
-# it is what the analytic correction in analysis_v5.py consumes.
+# it is what the analytic correction in analysis.py consumes.
 
 
 def get_sampler(method: str, seed: int):
@@ -858,8 +901,27 @@ def _subsample_fixed_positives(y: np.ndarray, target_prev: float, rng,
     return idx, n_pos
 
 
+_OUTER_CACHE: Dict[tuple, list] = {}
+
+
+def _grouped_outer(spec: TaskSpec, y: np.ndarray, grp: np.ndarray,
+                   n_splits: int):
+    """StratifiedGroupKFold outer split, cached per (dataset, prevalence,
+    design, repeat) because it is costly on ~70k patients and identical for
+    every arm, classifier and fold of the repeat."""
+    from sklearn.model_selection import StratifiedGroupKFold
+    key = (spec.dataset, spec.prevalence, spec.design, spec.repeat, len(y),
+           int(y.sum()))
+    if key not in _OUTER_CACHE:
+        sgk = StratifiedGroupKFold(n_splits=n_splits, shuffle=True,
+                                   random_state=1000 + spec.repeat)
+        _OUTER_CACHE[key] = list(sgk.split(np.zeros(len(y)), y, grp))
+    return _OUTER_CACHE[key][spec.fold]
+
+
 def run_task(spec: TaskSpec, X: pd.DataFrame, y: np.ndarray,
-             cal_frac: float = 0.2, n_splits: int = 5) -> dict:
+             cal_frac: float = 0.2, n_splits: int = 5,
+             groups: Optional[np.ndarray] = None) -> dict:
     """Execute one (dataset, method, classifier, repeat, fold) task.
 
     Order of operations, which is the whole point:
@@ -878,6 +940,7 @@ def run_task(spec: TaskSpec, X: pd.DataFrame, y: np.ndarray,
     seed = spec.seed()
     X = coerce_frame(X)
     rows = np.arange(len(y))          # original row ids, persisted for audit
+    grp = None if groups is None else np.asarray(groups)
 
     # ---- Experiment IIb (v3): fixed positives, negatives dropped ----------
     fixedpos_info = {}
@@ -891,6 +954,7 @@ def run_task(spec: TaskSpec, X: pd.DataFrame, y: np.ndarray,
         X = X.iloc[idx].reset_index(drop=True)
         y = y[idx]
         rows = rows[idx]
+        grp = None if grp is None else grp[idx]
         fixedpos_info = dict(n_pos_fixed=n_pos_fixed, n_subsample=int(len(y)),
                              fixedpos_ref_prev=FIXEDPOS_REF_PREV)
 
@@ -906,19 +970,39 @@ def run_task(spec: TaskSpec, X: pd.DataFrame, y: np.ndarray,
         X = X.iloc[idx].reset_index(drop=True)
         y = y[idx]
         rows = rows[idx]
+        grp = None if grp is None else grp[idx]
 
     # ---- outer fold -------------------------------------------------------
-    skf = StratifiedKFold(n_splits=n_splits, shuffle=True,
-                          random_state=1000 + spec.repeat)
-    train_idx, test_idx = list(skf.split(X, y))[spec.fold]
+    if grp is None:
+        skf = StratifiedKFold(n_splits=n_splits, shuffle=True,
+                              random_state=1000 + spec.repeat)
+        train_idx, test_idx = list(skf.split(X, y))[spec.fold]
+    else:
+        # Grouped datasets: whole patients go to one fold. Splits depend only on y, the
+        # groups and the seed, so they are cached per subsample.
+        train_idx, test_idx = _grouped_outer(spec, y, grp, n_splits)
     X_tr_all, y_tr_all = X.iloc[train_idx], y[train_idx]
     X_te, y_te = X.iloc[test_idx], y[test_idx]
 
     # ---- calibration slice, held out for EVERY arm ------------------------
     rows_tr = rows[train_idx]
-    X_fit, X_cal, y_fit, y_cal, rows_fit, rows_cal = train_test_split(
-        X_tr_all, y_tr_all, rows_tr, test_size=cal_frac, stratify=y_tr_all,
-        random_state=spec.split_seed())
+    if grp is None:
+        X_fit, X_cal, y_fit, y_cal, rows_fit, rows_cal = train_test_split(
+            X_tr_all, y_tr_all, rows_tr, test_size=cal_frac, stratify=y_tr_all,
+            random_state=spec.split_seed())
+    else:
+        from sklearn.model_selection import StratifiedGroupKFold
+        g_tr = grp[train_idx]
+        k = int(round(1 / cal_frac))
+        sgk = StratifiedGroupKFold(n_splits=k, shuffle=True,
+                                   random_state=spec.split_seed())
+        fit_pos, cal_pos = next(sgk.split(np.zeros(len(y_tr_all)), y_tr_all, g_tr))
+        X_fit, X_cal = X_tr_all.iloc[fit_pos], X_tr_all.iloc[cal_pos]
+        y_fit, y_cal = y_tr_all[fit_pos], y_tr_all[cal_pos]
+        rows_fit, rows_cal = rows_tr[fit_pos], rows_tr[cal_pos]
+        g_te, g_fit, g_cal = set(grp[test_idx]), set(g_tr[fit_pos]), set(g_tr[cal_pos])
+        if (g_te & g_fit) or (g_te & g_cal) or (g_fit & g_cal):
+            raise RuntimeError("patient overlap between fit/cal/test partitions")
 
     # ---- preprocessing fitted on the model-training partition alone -------
     pre = make_preprocessor(X_fit)
@@ -1003,6 +1087,7 @@ def run_task(spec: TaskSpec, X: pd.DataFrame, y: np.ndarray,
             rows_test_sha=_rows_sha(rows[test_idx]),
             rows_cal_sha=_rows_sha(rows_cal),
             rows_fit_sha=_rows_sha(rows_fit),
+            grouped=grp is not None,
             sampler_seed=spec.sampler_seed(), model_seed=spec.model_seed(),
             n_fit=int(len(y_fit)), n_cal=int(len(y_cal)), n_test=int(len(y_te)),
             prev_fit_before=prev_fit_before,
@@ -1330,7 +1415,8 @@ def failure_report(cfg: Optional[GridConfig] = None) -> pd.DataFrame:
 def _run_one(spec: TaskSpec, n_splits: int) -> str:
     try:
         X, y = load_dataset(spec.dataset)
-        payload = run_task(spec, X, y, n_splits=n_splits)
+        payload = run_task(spec, X, y, n_splits=n_splits,
+                           groups=load_groups(spec.dataset))
         save_result(spec, payload)
         return "ok"
     except Exception as exc:
@@ -1357,6 +1443,7 @@ def run_grid(cfg: GridConfig, n_jobs: int = -1, limit: Optional[int] = None,
     # Preload datasets once in the parent so workers do not each refetch.
     for ds in sorted({t.dataset for t in todo}):
         load_dataset(ds)
+        load_groups(ds)          # writes the group cache before workers start
 
     log(f"running {len(todo)} tasks on {n_jobs} workers")
     t0 = time.time()
@@ -1482,5 +1569,5 @@ if __name__ == "__main__":
         sys.exit(0 if verify_resumption() else 1)
     else:
         print(f"unknown command: {cmd}\n"
-              "usage: python harness_v3.py [deps|check|datasets|smoke|resume]")
+              "usage: python harness.py [deps|check|datasets|smoke|resume]")
         sys.exit(2)

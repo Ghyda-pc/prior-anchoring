@@ -1,20 +1,20 @@
 """
-run_grouped_v6.py -- server version of Calibration_Study_v6.ipynb (cells 1-3).
+run_server.py -- the server run of diabetes130 with patient-grouped folds.
 
-Reruns ONLY diabetes130 with patient-grouped folds (harness_v4.py) for the
+Reruns ONLY diabetes130 with patient-grouped folds (harness.py) for the
 main grid, the prevalence experiment and the fixed-positives experiment.
 
 Folder layout expected (CALIB_ROOT, default ./calibration_study):
     calibration_study/
-        harness_v4.py
-        run_grouped_v6.py
+        harness.py
+        run_server.py
         data/diabetes130.parquet          (from Drive: calibration_study/data/)
         data/diabetes130__groups.npy      (from Drive, if present; otherwise
                                            fetched via ucimlrepo, needs internet)
 
 Run:
-    python run_grouped_v6.py [CALIB_ROOT] [n_jobs]
-    e.g.  nohup python run_grouped_v6.py ./calibration_study -1 > run_v6.log 2>&1 &
+    python run_server.py [CALIB_ROOT] [n_jobs]
+    e.g.  nohup python run_server.py ./calibration_study -1 > run.log 2>&1 &
 
 Safe to stop and restart: finished tasks are skipped.
 When it ends, send back the two folders
@@ -29,7 +29,7 @@ os.environ["CALIB_ROOT"] = root            # must be set before importing the ha
 sys.path.insert(0, root)
 
 import numpy as np
-import harness_v4 as H4
+import harness as H4
 
 assert H4.ensure_dependencies(), "core dependencies missing"
 H4.ensure_dirs()

@@ -1,35 +1,18 @@
 """
-analysis_v5.py
-===========
-v5 (11 Nov 2026) = analysis_v4.py plus, after the second audit: Holm-adjusted
-exact sign-flip p-values with the intersection-union reading
-(arms_vs_control_v5), per dataset x classifier differences between the two
-prevalence designs (fixedpos_cell_differences, replacing the bootstrap), and
-paper_numbers(), which together with reproduce_paper() regenerates every
-results table and the statistics quoted in the Results section.
+analysis.py -- everything downstream of training. Nothing here touches a model.
 
-v4 (9 Nov 2026) = analysis_v3.py plus the changes requested in the audit of
-8 Nov 2026. Everything in v3 is kept; v4 changes only what is listed here.
+Reads the stored per-task predictions, derives the metrics, applies the
+post-hoc corrections, and computes every statistic reported in the paper.
+Defaults match the manuscript:
 
-  1. Duplicates. collect() and clean() drop duplicate metric rows (same task
-     and correction). The export of 8 Nov held 12 such rows (two tasks of
-     diabetes130 / none / LightGBM / prevalence 0.02 / repeat 2, read twice);
-     their metrics were identical, so no reported number changes.
-  2. SMOTEENN. Every seven-arm comparison excludes SMOTEENN by default
-     (EXCLUDED_ARMS); pass include_smoteenn=True for diagnostics.
-  3. Intercept correction. The correction reported in the paper is the
-     calibration-slice estimator "intercept_cal". The earlier transductive
-     estimator ("intercept", offset solved on the test predictions) is kept in
-     the store for traceability but is labelled "intercept_test" and left out
-     of every default table.
-  4. Inference unit. Datasets (n = 7) are the primary unit of inference:
-     paired t-tests on dataset means with Holm correction, exact sign-flip
-     p-values, and t intervals. A hierarchical model on dataset x classifier
-     cell means (random dataset, dataset:method and dataset:classifier
-     effects) is the sensitivity analysis. The 35 dataset-classifier blocks
-     are no longer treated as independent.
-  5. reproduce_paper() prints every statistic quoted in the paper from the
-     exported parquet files, and export() writes export_v4/.
+* the six datasets of the paper (EXCLUDED_DATASETS drops the Kaggle stroke
+  dataset, whose provenance cannot be established; Gibson et al., BMC
+  Medicine 2026);
+* the seven arms (EXCLUDED_ARMS drops SMOTEENN, run on four datasets only);
+* the held-out intercept is "intercept_cal"; the earlier test-fold estimator
+  stored as "intercept" is excluded (LEGACY_STRATEGIES);
+* datasets are the units of inference: paired t-tests on dataset means with
+  Holm correction, exact sign-flip p-values and t intervals.
 
 Everything downstream of training. Nothing here touches a model.
 
@@ -69,8 +52,8 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-from harness_v3 import (RESULTS_DIR, RESULTS_DIR_FIXEDPOS, LOG_DIR,
-                        CONFIG_VERSION, load_result, log)
+from harness import (RESULTS_DIR, RESULTS_DIR_FIXEDPOS, LOG_DIR,
+                     CONFIG_VERSION, load_result, log)
 
 EPS = 1e-6
 
@@ -173,7 +156,7 @@ def empirical_intercept_correction(p, mean_observed: float):
     LEGACY DIAGNOSTIC. This version matches the mean of the evaluation-fold
     predictions to the calibration-slice rate, so it uses evaluation-fold
     predictions and is stored as recalibration="intercept". It is excluded
-    from every analysis (see analysis_v9.py). The held-out intercept reported
+    from every analysis (LEGACY_STRATEGIES). The held-out intercept reported
     in the paper is calslice_intercept_correction() below
     (recalibration="intercept_cal").
     """
@@ -379,7 +362,7 @@ def collect(strategies=("raw", "platt", "iso", "analytic", "intercept",
                     # weighting the training matrix is untouched, so the
                     # nominal prevalence implies a factor of 1 and the
                     # correction silently does nothing. See prior_after()
-                    # in harness_v3.py. The fallback keeps results written
+                    # in harness.py. The fallback keeps results written
                     # before that field existed readable.
                     #
                     # prev_cal, not prev_test: the natural prevalence is
@@ -428,10 +411,12 @@ def collect(strategies=("raw", "platt", "iso", "analytic", "intercept",
     return dedupe(pd.DataFrame(rows))
 
 
-# ---- v4: duplicates, exclusions, labels ----------------------------------
+# ---- duplicates, exclusions, labels ---------------------------------------
 KEYS = ["dataset", "method", "classifier", "repeat", "fold", "prevalence",
         "representation", "recalibration"]
 EXCLUDED_ARMS = ("smote_enn",)
+EXCLUDED_DATASETS = ("stroke",)
+LEGACY_STRATEGIES = ("intercept",)
 ARMS = ("none", "borderline_smote", "smote", "ros", "adasyn",
         "class_weight", "rus")
 # What each stored strategy is called in the paper. "intercept" in the store
@@ -453,12 +438,19 @@ def dedupe(df: pd.DataFrame) -> pd.DataFrame:
     return df.drop_duplicates(keys).reset_index(drop=True)
 
 
-def clean(df: pd.DataFrame, include_smoteenn: bool = False) -> pd.DataFrame:
-    """dedupe() and, unless asked otherwise, drop SMOTEENN."""
+def clean(df: pd.DataFrame, include_smoteenn: bool = False,
+          include_legacy: bool = False,
+          include_excluded_datasets: bool = False) -> pd.DataFrame:
+    """Drop duplicate rows and, unless asked otherwise, SMOTEENN, the legacy
+    test-fold intercept and the excluded datasets."""
     keys = [k for k in KEYS if k in df.columns]
     d = df.drop_duplicates(keys)
     if not include_smoteenn:
         d = d[~d["method"].isin(EXCLUDED_ARMS)]
+    if not include_legacy and "recalibration" in d.columns:
+        d = d[~d["recalibration"].isin(LEGACY_STRATEGIES)]
+    if not include_excluded_datasets and "dataset" in d.columns:
+        d = d[~d["dataset"].isin(EXCLUDED_DATASETS)]
     return d
 
 
@@ -527,7 +519,7 @@ def headline(df: pd.DataFrame, experiment: str = "main") -> pd.DataFrame:
         obs_rate=("obs_rate", "mean"),
         eo_ratio=("eo_ratio", "mean"),
         n=("auroc", "size"))
-    # v4: ratio of means (mean prediction / mean observed rate), which is
+    # ratio of means (mean prediction / mean observed rate), which is
     # not inflated by averaging fold-level ratios.
     g["eo_ratio_of_means"] = g["mean_pred"] / g["obs_rate"]
     return g.round(4).sort_values("eo_ratio")
@@ -727,15 +719,15 @@ def plot_decision_curve(dataset: str = None, classifier: str = "xgboost",
 def export(df: pd.DataFrame, outdir: Optional[str] = None) -> str:
     """Freeze the analysis. The per-task frame is the durable artefact:
     with it, the study survives the subscription expiring."""
-    outdir = outdir or os.path.join(os.path.dirname(RESULTS_DIR), "export_v4")
+    outdir = outdir or os.path.join(os.path.dirname(RESULTS_DIR), "export")
     os.makedirs(outdir, exist_ok=True)
     df = dedupe(df)
     try:
-        df.to_parquet(os.path.join(outdir, "per_task_metrics_v4.parquet"),
+        df.to_parquet(os.path.join(outdir, "per_task_metrics.parquet"),
                       index=False)
     except Exception as exc:
         log(f"export: parquet unavailable ({exc}); CSV written instead")
-    df.to_csv(os.path.join(outdir, "per_task_metrics_v4.csv"), index=False)
+    df.to_csv(os.path.join(outdir, "per_task_metrics.csv"), index=False)
 
     # One pair of tables per experiment. The per-task frame keeps the
     # representation and prevalence columns, so any other cut can be taken
@@ -754,7 +746,7 @@ def export(df: pd.DataFrame, outdir: Optional[str] = None) -> str:
 
 
 # ==========================================================================
-# v4: inference with datasets as the unit
+# Inference with datasets as the unit
 # ==========================================================================
 
 
@@ -838,7 +830,7 @@ def weighting_vs_oversamplers(df, outcome="log_eo", experiment="main") -> pd.Dat
 
 def headline_ci(df, outcomes=("eo_ratio", "auroc", "ece"),
                 experiment="main") -> pd.DataFrame:
-    """Mean over tasks with a 95% t interval over the seven dataset means.
+    """Mean over tasks with a 95% t interval over the dataset means.
     The design is balanced (every dataset has the same number of tasks per
     arm), so the mean of dataset means equals the mean over tasks."""
     from scipy import stats
@@ -855,41 +847,8 @@ def headline_ci(df, outcomes=("eo_ratio", "auroc", "ece"),
     return pd.DataFrame(rows).set_index("method")
 
 
-def hierarchical_model(df, outcome="log_eo", experiment="main",
-                       reference="none"):
-    """Sensitivity analysis: outcome ~ method + classifier on dataset x
-    classifier x method cell means, with random effects for dataset,
-    dataset:method and dataset:classifier."""
-    import statsmodels.formula.api as smf
-    d = select_experiment(clean(df), experiment)
-    d = d[d.recalibration == "raw"].copy()
-    d["_y"] = _transform(d, outcome)
-    c = d.groupby(["dataset", "classifier", "method"])["_y"].mean().reset_index()
-    c["method"] = pd.Categorical(c["method"], categories=[reference] +
-                                 [m for m in ARMS if m != reference])
-    model = smf.mixedlm("_y ~ C(method) + C(classifier)", c, groups="dataset",
-                        re_formula="1",
-                        vc_formula={"dm": "0 + C(method)",
-                                    "dc": "0 + C(classifier)"})
-    return model.fit(reml=True)
-
-
-def hierarchical_contrast(res, arm_a, arm_b) -> dict:
-    """Difference of two method coefficients from hierarchical_model()."""
-    from scipy import stats
-    names = res.fe_params.index
-    v = np.zeros(len(names))
-    for arm, sgn in ((arm_a, 1.0), (arm_b, -1.0)):
-        key = f"C(method)[T.{arm}]"
-        if key in names:
-            v[list(names).index(key)] = sgn
-    est = float(v @ res.fe_params.values)
-    se = float(np.sqrt(v @ res.cov_params().loc[names, names].values @ v))
-    return dict(estimate=est, se=se, p=float(2 * stats.norm.sf(abs(est / se))))
-
-
 def friedman_datasets(df, outcome="ece", experiment="main") -> dict:
-    """Friedman test with the seven datasets as blocks."""
+    """Friedman test with the datasets as blocks."""
     from scipy.stats import friedmanchisquare
     t = dataset_means(df, outcome, experiment).dropna()
     stat, p = friedmanchisquare(*[t[c].values for c in t.columns])
@@ -1019,7 +978,7 @@ def ece_vs_eo(df, arm="rus") -> dict:
 
 
 def reproduce_paper(df: pd.DataFrame, df_fp: Optional[pd.DataFrame] = None):
-    """Print every statistic quoted in the paper (v4), in paper order."""
+    """Print every statistic quoted in the paper, in paper order."""
     pd.set_option("display.width", 200)
     print("rows after dedupe / SMOTEENN exclusion:", len(clean(df)))
     print("\n== Main grid: headline (Table 3) ==")
@@ -1034,11 +993,6 @@ def reproduce_paper(df: pd.DataFrame, df_fp: Optional[pd.DataFrame] = None):
     print(paired_dataset_test(df, "class_weight", "rus"))
     print("\n== Class weighting vs SMOTE, calibration intercept ==")
     print(paired_dataset_test(df, "class_weight", "smote", "cal_intercept"))
-    print("\n== Hierarchical model (exploratory, no significance claims), log E:O ==")
-    res = hierarchical_model(df)
-    print(res.summary())
-    for a in ("borderline_smote", "smote", "ros", "adasyn", "rus"):
-        print("  class_weight -", a, hierarchical_contrast(res, "class_weight", a))
     print("\n== Friedman on ECE, datasets as blocks ==")
     fr = friedman_datasets(df)
     print(fr["statistic"], fr["p_value"], fr["n_blocks"]); print(fr["mean_ranks"])
@@ -1067,11 +1021,11 @@ def reproduce_paper(df: pd.DataFrame, df_fp: Optional[pd.DataFrame] = None):
 
 
 # ==========================================================================
-# v5 (11 Nov 2026): second audit
+# Exact tests and paper statistics
 # ==========================================================================
 
 
-def arms_vs_control_v5(df, outcome="log_eo", experiment="main",
+def arms_vs_control_exact(df, outcome="log_eo", experiment="main",
                        recalibration="raw") -> pd.DataFrame:
     """arms_vs_control() plus Holm-adjusted exact sign-flip p-values and the
     intersection-union reading. The conclusion that EVERY balancing arm
@@ -1109,7 +1063,7 @@ def paper_numbers(df, df_fp=None) -> None:
     print("\n== Table 6: main grid without pima ==")
     print(headline(df[df.dataset != "pima"]).loc[list(ARMS), ["auroc", "ece", "eo_ratio"]].round(4).to_string())
     print("\n== Each arm vs control: exact sign-flip with Holm, intersection-union ==")
-    r = arms_vs_control_v5(df)
+    r = arms_vs_control_exact(df)
     print(r[["a", "p_t", "p_holm", "p_signflip", "p_signflip_holm", "n_a_higher"]].round(4).to_string())
     print("IUT p (t):", round(r.attrs["iut_p_t"], 4), " IUT p (sign-flip):", round(r.attrs["iut_p_signflip"], 4))
     print("blocks in which every arm exceeds control:",
@@ -1166,9 +1120,6 @@ def paper_numbers(df, df_fp=None) -> None:
     print("\n== Intercept correction, task level ==")
     print("E:O SD", round(ic.eo_ratio.std(), 3),
           ic.groupby("method").eo_ratio.apply(lambda s: ((s > 0.9) & (s < 1.1)).mean()).round(3).to_dict())
-    if (raw.dataset == "stroke").any():   # stroke is excluded from v12 onwards
-        print("\n== stroke ==")
-        print(raw[raw.dataset == "stroke"].groupby("method")[["auroc", "eo_ratio"]].mean().round(3).to_string())
 
 
 if __name__ == "__main__":
