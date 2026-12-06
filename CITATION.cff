@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this code or these tables, please cite the paper."
+title: "Analytic Prior Correction After Class Balancing: Learner-Dependent Reliability Across Seven Clinical Datasets"
+authors:
+  - family-names: Alhyasat
+    given-names: Ghayda
+    affiliation: "Princess Sumaya University for Technology"
+  - family-names: Damer
+    given-names: Nour
+    affiliation: "Princess Sumaya University for Technology"
+license: MIT
+repository-code: "https://github.com/Ghyda-pc/prior-anchoring"
+version: "v9"
+date-released: "2026-12-06"
